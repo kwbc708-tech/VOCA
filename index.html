@@ -243,7 +243,7 @@
       }).catch(err => console.warn('通知送信エラー:', err));
     }
 
-    // --- メイン発話処理（VOICEVOX専用 ＋ 標準音声フォールバック） ---
+    // --- メイン発話処理（複数サーバー自動リトライ ＋ 標準音声フォールバック） ---
     async function speakText(text) {
       const speaker = settings.speaker || '11';
       const rate = settings.rate || 1.0;
@@ -256,28 +256,51 @@
 
       logStatus(`VOICEVOX通信中: 「${text.substring(0, 10)}...」`);
 
-      try {
-        const res = await fetch(`https://voicevox-proxy.tatsunori.workers.dev/api/tts?text=${encodeURIComponent(text)}&speaker=${speaker}`);
-        if (res.ok) {
-          const blob = await res.blob();
-          const url = URL.createObjectURL(blob);
-          currentAudio = new Audio(url);
+      // 接続を試す公開APIサーバーのリスト（上から順に試行）
+      const endpoints = [
+        `https://deprecatedapis.tts.quest/v2/voicevox/audio/?speaker=${speaker}&text=${encodeURIComponent(text)}`,
+        `https://api.tts.quest/v3/voicevox/synthesis?speaker=${speaker}&text=${encodeURIComponent(text)}`,
+        `https://api.voicevox.su-shiki.com/tts?text=${encodeURIComponent(text)}&speaker=${speaker}`
+      ];
+
+      for (const url of endpoints) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) continue;
+
+          // JSONを返すタイプ(v3 API)と音声データを直接返すタイプの両方に対応
+          const contentType = res.headers.get('content-type') || '';
+          let audioUrl = '';
+
+          if (contentType.includes('application/json')) {
+            const data = await res.json();
+            if (data.mp3StreamingUrl) {
+              audioUrl = data.mp3StreamingUrl;
+            } else if (data.wavDownloadUrl) {
+              audioUrl = data.wavDownloadUrl;
+            } else {
+              continue;
+            }
+          } else {
+            const blob = await res.blob();
+            audioUrl = URL.createObjectURL(blob);
+          }
+
+          currentAudio = new Audio(audioUrl);
           currentAudio.playbackRate = rate;
           currentAudio.onended = () => {
-            URL.revokeObjectURL(url);
+            if (audioUrl.startsWith('blob:')) URL.revokeObjectURL(audioUrl);
             logStatus("再生完了");
           };
           await currentAudio.play();
           logStatus(`🔊 VOICEVOXで再生中: 「${text.substring(0, 10)}...」`);
           return;
-        } else {
-          logStatus(`VOICEVOXエラー(${res.status}) → 標準音声で代用`, true);
+        } catch (e) {
+          console.warn('接続失敗、次のサーバーを試行:', url, e);
         }
-      } catch (e) {
-        logStatus(`通信エラー → 標準音声で代用`, true);
       }
 
-      // 通信失敗時の安全装置（ブラウザ標準音声）
+      logStatus(`全サーバー通信エラー → 標準音声で代用`, true);
       speakWebSpeech(text, rate);
     }
 
