@@ -14,7 +14,6 @@
     .card-btn { transition: all 0.15s ease; }
     .card-btn:active { transform: scale(0.95); }
     body { -webkit-tap-highlight-color: transparent; }
-    /* 横スクロールバーを隠してスッキリさせる */
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
@@ -44,13 +43,13 @@
   <!-- メインコンテンツ -->
   <main class="max-w-4xl mx-auto w-full flex-1 p-3 flex flex-col gap-3">
     
-    <!-- リアルタイム通信ステータス表示（少しスリム化） -->
+    <!-- リアルタイム通信ステータス表示 -->
     <div id="statusLog" class="bg-slate-900 text-emerald-400 px-3 py-2 rounded-xl text-[11px] font-mono flex items-center gap-2 shadow-inner border border-slate-700">
       <span id="statusDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-      <span id="statusText" class="truncate">音声を裏で先読み準備中...</span>
+      <span id="statusText" class="truncate">端末内の音声データを読み込み中...</span>
     </div>
 
-    <!-- テキスト直接入力エリア（スマホでも見切れないように調整） -->
+    <!-- テキスト直接入力エリア -->
     <div class="bg-white rounded-2xl p-2 shadow-sm border border-slate-200 flex gap-1.5">
       <input type="text" id="customInput" placeholder="伝えたい言葉を入力..." class="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
       <button onclick="speakInput()" class="px-3 py-2 bg-emerald-500 hover:bg-emerald-600 active:bg-emerald-700 text-white font-bold text-xs sm:text-sm rounded-xl shadow flex items-center gap-1 transition shrink-0 whitespace-nowrap">
@@ -103,8 +102,11 @@
           <p class="text-xs text-slate-500 mt-1">※無料アプリ「ntfy」で同じトピック名を購読すると、発話時にスマホへ通知が届きます。</p>
         </div>
 
-        <!-- カード初期化ボタン -->
-        <div class="pt-3 border-t">
+        <!-- データ管理ボタン -->
+        <div class="pt-3 border-t space-y-2">
+          <button onclick="clearAudioDatabase()" class="w-full py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-trash-can"></i> 端末に保存した音声データを削除して再取得する
+          </button>
           <button onclick="resetCardsToDefault()" class="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5">
             <i class="fa-solid fa-rotate-left"></i> カードを最新の基本26語にリセットする
           </button>
@@ -189,9 +191,81 @@
     let isEditMode = false;
     let currentAudio = null;
 
-    // 音声キャッシュ（完全にダウンロード済みのBlob URLを保存）
+    // メモリ上の高速キャッシュ（Blob URLを保持）
     const audioCache = new Map();
 
+    // --- IndexedDB（端末内の永久倉庫）の設定 ---
+    const DB_NAME = 'ShaberundesuAudioDB';
+    const STORE_NAME = 'audioBlobs';
+    let dbPromise = null;
+
+    function openDB() {
+      if (dbPromise) return dbPromise;
+      dbPromise = new Promise((resolve, reject) => {
+        if (!window.indexedDB) {
+          resolve(null);
+          return;
+        }
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME);
+          }
+        };
+        request.onsuccess = (e) => resolve(e.target.result);
+        request.onerror = (e) => {
+          console.warn('IndexedDB open error:', e);
+          resolve(null);
+        };
+      });
+      return dbPromise;
+    }
+
+    async function getAudioFromDB(key) {
+      const db = await openDB();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch (e) {
+          resolve(null);
+        }
+      });
+    }
+
+    async function saveAudioToDB(key, blob) {
+      const db = await openDB();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put(blob, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch (e) {
+          resolve();
+        }
+      });
+    }
+
+    async function clearAudioDatabase() {
+      if (!confirm('端末に保存されている音声データをすべて削除し、ネットから取り直しますか？')) return;
+      const db = await openDB();
+      if (db) {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).clear();
+      }
+      audioCache.clear();
+      closeSettings();
+      renderCards();
+      preloadAllCards();
+    }
+
+    // --- UI・ステータス管理 ---
     function logStatus(msg, isError = false) {
       const el = document.getElementById('statusText');
       const dot = document.getElementById('statusDot');
@@ -265,7 +339,7 @@
             <button onclick="event.stopPropagation(); deleteCard('${c.id}')" class="absolute top-2 right-2 w-6 h-6 bg-black/40 hover:bg-black/60 text-white rounded-full flex items-center justify-center text-xs"><i class="fa-solid fa-xmark"></i></button>
             <span class="absolute top-2 left-2 text-[10px] bg-black/30 px-1.5 py-0.5 rounded-md"><i class="fa-solid fa-pen"></i> 編集</span>
           ` : ''}
-          ${!isEditMode && isReady ? `<span title="完全先読み完了（即再生できます）" class="absolute top-2 right-2 text-[11px] bg-black/25 px-1.5 py-0.5 rounded-md"><i class="fa-solid fa-bolt text-amber-300"></i></span>` : ''}
+          ${!isEditMode && isReady ? `<span title="保存済み（即再生できます）" class="absolute top-2 right-2 text-[11px] bg-black/25 px-1.5 py-0.5 rounded-md"><i class="fa-solid fa-bolt text-amber-300"></i></span>` : ''}
           <div class="text-xl opacity-80 ${isEditMode ? 'mt-4' : ''}"><i class="fa-solid ${c.icon || 'fa-comment'}"></i></div>
           <div class="mt-2">
             <div class="text-[11px] font-semibold opacity-90">${c.cat}</div>
@@ -318,10 +392,10 @@
         renderTabs();
         renderCards();
         closeEditCardModal();
-        logStatus(`「${newLabel}」を更新・先読み中...`);
+        logStatus(`「${newLabel}」を更新・保存中...`);
         fetchAudioUrl(newText, settings.speaker || '11').then(() => {
           renderCards();
-          logStatus(`「${newLabel}」の更新・先読み完了`);
+          logStatus(`「${newLabel}」の更新・保存完了`);
         });
       }
     }
@@ -337,7 +411,7 @@
       cards.push({ id: Date.now().toString(), label: val.substring(0, 12), text: val, cat: 'カスタム', color: 'bg-emerald-600', icon: 'fa-star' });
       saveCards(); renderTabs(); renderCards();
       document.getElementById('customInput').value = '';
-      logStatus(`「${val.substring(0, 10)}」を保存・先読み中...`);
+      logStatus(`「${val.substring(0, 10)}」を保存中...`);
       fetchAudioUrl(val, settings.speaker || '11').then(() => renderCards());
     }
 
@@ -385,11 +459,22 @@
       }
     }
 
-    // 音声データ本体（Blob）まで完全にダウンロードしてキャッシュする関数
+    // ①メモリ → ②IndexedDB（端末内倉庫） → ③ネット の順で音声を取得
     async function fetchAudioUrl(text, speaker) {
       const cacheKey = `${speaker}:${text}`;
+      
+      // 1. すでにメモリにあれば一瞬で返す
       if (audioCache.has(cacheKey)) return audioCache.get(cacheKey);
 
+      // 2. IndexedDB（端末内倉庫）にあればネット通信ゼロで復元
+      const storedBlob = await getAudioFromDB(cacheKey);
+      if (storedBlob) {
+        const audioUrl = URL.createObjectURL(storedBlob);
+        audioCache.set(cacheKey, audioUrl);
+        return audioUrl;
+      }
+
+      // 3. どちらにもなければネット（VOICEVOX API）から取得して保存
       const endpoints = [
         `https://deprecatedapis.tts.quest/v2/voicevox/audio/?speaker=${speaker}&text=${encodeURIComponent(text)}`,
         `https://api.tts.quest/v3/voicevox/synthesis?speaker=${speaker}&text=${encodeURIComponent(text)}`,
@@ -408,7 +493,6 @@
             const data = await res.json();
             const streamUrl = data.mp3StreamingUrl || data.wavDownloadUrl || '';
             if (!streamUrl) continue;
-            // 音声データ本体をダウンロードしてラグをなくす
             const audioRes = await fetchWithTimeout(streamUrl, 5000);
             if (!audioRes.ok) continue;
             blob = await audioRes.blob();
@@ -416,6 +500,8 @@
             blob = await res.blob();
           }
 
+          // 端末内倉庫（IndexedDB）とメモリの両方に保存
+          await saveAudioToDB(cacheKey, blob);
           const audioUrl = URL.createObjectURL(blob);
           audioCache.set(cacheKey, audioUrl);
           return audioUrl;
@@ -426,22 +512,20 @@
       return null;
     }
 
-    // 起動時に裏で全カードの音声を自動先読み
+    // 起動時に全カードを確認（保存済みなら即⚡、未保存のものだけ裏で取得）
     async function preloadAllCards() {
       const speaker = settings.speaker || '11';
       let loadedCount = 0;
       const total = cards.length;
       if (total === 0) return;
 
-      logStatus(`裏で音声を先読み中... (0/${total})`);
-
       for (const card of cards) {
         await fetchAudioUrl(card.text, speaker);
         loadedCount++;
         renderCards();
-        logStatus(`裏で音声を先読み中... (${loadedCount}/${total})`);
+        logStatus(`音声データを準備中... (${loadedCount}/${total})`);
       }
-      logStatus(`⚡ 全カードの先読み完了（ラグなしで再生できます）`);
+      logStatus(`⚡ 全カードの準備完了（端末保存済み・即再生できます）`);
     }
 
     // --- メイン発話処理 ---
@@ -454,7 +538,7 @@
 
       sendNotification(text);
 
-      // キャッシュにあれば通信ゼロで即再生
+      // メモリキャッシュにあれば通信ゼロで即再生
       if (audioCache.has(`${speaker}:${text}`)) {
         const cachedUrl = audioCache.get(`${speaker}:${text}`);
         currentAudio = new Audio(cachedUrl);
@@ -465,7 +549,7 @@
         return;
       }
 
-      logStatus(`VOICEVOX取得中: 「${text.substring(0, 12)}」`);
+      logStatus(`音声を取得中: 「${text.substring(0, 12)}」`);
       const audioUrl = await fetchAudioUrl(text, speaker);
       if (audioUrl) {
         renderCards();
@@ -473,7 +557,7 @@
         currentAudio.playbackRate = rate;
         currentAudio.onended = () => logStatus("再生完了");
         await currentAudio.play();
-        logStatus(`🔊 VOICEVOX再生中`);
+        logStatus(`🔊 VOICEVOX再生中（端末に保存しました）`);
         return;
       }
 
@@ -497,7 +581,7 @@
       document.getElementById('settingsModal').classList.add('hidden');
     }
 
-    // 初期化 ＆ 自動先読みスタート
+    // 初期化 ＆ 自動読み込みスタート
     applySettingsToUI();
     renderTabs();
     renderCards();
