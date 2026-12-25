@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="指伝話ボイス">
-  <title>指伝話ボイス - VOICEVOX専用版</title>
+  <title>指伝話ボイス - VOICEVOX高速版</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
   <style>
@@ -27,7 +27,7 @@
         </div>
         <div>
           <h1 class="text-xl font-bold text-slate-800 leading-tight">指伝話ボイス</h1>
-          <p class="text-xs text-slate-500">VOICEVOX AI音声 AACツール</p>
+          <p class="text-xs text-slate-500">VOICEVOX AI音声（高速キャッシュ対応）</p>
         </div>
       </div>
       <div class="flex gap-2">
@@ -47,7 +47,7 @@
     <!-- リアルタイム通信ステータス表示 -->
     <div id="statusLog" class="bg-slate-900 text-emerald-400 px-4 py-2.5 rounded-xl text-xs font-mono flex items-center gap-2 shadow-inner border border-slate-700">
       <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-      <span id="statusText" class="truncate">システム準備完了（カードをタップしてください）</span>
+      <span id="statusText" class="truncate">システム準備完了（2回目以降はラグなしで再生されます）</span>
     </div>
 
     <!-- テキスト直接入力エリア -->
@@ -100,7 +100,7 @@
         <div class="pt-3 border-t">
           <label class="block font-bold text-slate-700 mb-1">スマホ通知（ntfyトピック名・任意）</label>
           <input type="text" id="ntfyTopic" placeholder="例: yubidenwa-kaigo-1234" class="w-full p-2.5 bg-slate-50 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
-          <p class="text-xs text-slate-500 mt-1">※無料アプリ「ntfy」で同じトピック名を購読すると、発話時にスマホへ通知が届きます（空欄なら通知なし）。</p>
+          <p class="text-xs text-slate-500 mt-1">※無料アプリ「ntfy」で同じトピック名を購読すると、発話時にスマホへ通知が届きます。</p>
         </div>
       </div>
 
@@ -132,6 +132,9 @@
     let isEditMode = false;
     let currentAudio = null;
 
+    // 音声キャッシュ（一度取得した音声を記憶して2回目以降を0.1秒で再生）
+    const audioCache = new Map();
+
     function logStatus(msg, isError = false) {
       const el = document.getElementById('statusText');
       const dot = document.getElementById('statusDot');
@@ -147,7 +150,6 @@
           ? "w-2.5 h-2.5 rounded-full bg-rose-400 shrink-0"
           : "w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0";
       }
-      console.log(`[AAC Log]`, msg);
     }
 
     function saveCards() { localStorage.setItem('yubidenwa_cards', JSON.stringify(cards)); }
@@ -243,10 +245,25 @@
       }).catch(err => console.warn('通知送信エラー:', err));
     }
 
-    // --- メイン発話処理（複数サーバー自動リトライ ＋ 標準音声フォールバック） ---
+    // タイムアウト付き fetch（3秒で諦めて次へ行く）
+    async function fetchWithTimeout(url, timeoutMs = 3000) {
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(id);
+        return res;
+      } catch (e) {
+        clearTimeout(id);
+        throw e;
+      }
+    }
+
+    // --- メイン発話処理（高速キャッシュ ＋ 3秒タイムアウト切り替え） ---
     async function speakText(text) {
       const speaker = settings.speaker || '11';
       const rate = settings.rate || 1.0;
+      const cacheKey = `${speaker}:${text}`;
 
       if (currentAudio) { currentAudio.pause(); currentAudio = null; }
       window.speechSynthesis.cancel();
@@ -254,9 +271,20 @@
       // 通知送信（設定されている場合）
       sendNotification(text);
 
-      logStatus(`VOICEVOX通信中: 「${text.substring(0, 10)}...」`);
+      // 1. キャッシュにあれば通信ゼロで即座に再生！
+      if (audioCache.has(cacheKey)) {
+        const cachedUrl = audioCache.get(cacheKey);
+        currentAudio = new Audio(cachedUrl);
+        currentAudio.playbackRate = rate;
+        currentAudio.onended = () => logStatus("再生完了");
+        await currentAudio.play();
+        logStatus(`⚡ 高速再生中: 「${text.substring(0, 10)}...」`);
+        return;
+      }
 
-      // 接続を試す公開APIサーバーのリスト（上から順に試行）
+      logStatus(`VOICEVOX取得中: 「${text.substring(0, 10)}...」`);
+
+      // 2. 接続を試す公開APIサーバー（3秒タイムアウト）
       const endpoints = [
         `https://deprecatedapis.tts.quest/v2/voicevox/audio/?speaker=${speaker}&text=${encodeURIComponent(text)}`,
         `https://api.tts.quest/v3/voicevox/synthesis?speaker=${speaker}&text=${encodeURIComponent(text)}`,
@@ -265,42 +293,36 @@
 
       for (const url of endpoints) {
         try {
-          const res = await fetch(url);
+          const res = await fetchWithTimeout(url, 3000);
           if (!res.ok) continue;
 
-          // JSONを返すタイプ(v3 API)と音声データを直接返すタイプの両方に対応
           const contentType = res.headers.get('content-type') || '';
           let audioUrl = '';
 
           if (contentType.includes('application/json')) {
             const data = await res.json();
-            if (data.mp3StreamingUrl) {
-              audioUrl = data.mp3StreamingUrl;
-            } else if (data.wavDownloadUrl) {
-              audioUrl = data.wavDownloadUrl;
-            } else {
-              continue;
-            }
+            audioUrl = data.mp3StreamingUrl || data.wavDownloadUrl || '';
+            if (!audioUrl) continue;
           } else {
             const blob = await res.blob();
             audioUrl = URL.createObjectURL(blob);
           }
 
+          // 次回のためにキャッシュへ保存
+          audioCache.set(cacheKey, audioUrl);
+
           currentAudio = new Audio(audioUrl);
           currentAudio.playbackRate = rate;
-          currentAudio.onended = () => {
-            if (audioUrl.startsWith('blob:')) URL.revokeObjectURL(audioUrl);
-            logStatus("再生完了");
-          };
+          currentAudio.onended = () => logStatus("再生完了");
           await currentAudio.play();
-          logStatus(`🔊 VOICEVOXで再生中: 「${text.substring(0, 10)}...」`);
+          logStatus(`🔊 VOICEVOX再生中（次回から高速化）`);
           return;
         } catch (e) {
-          console.warn('接続失敗、次のサーバーを試行:', url, e);
+          console.warn('タイムアウトまたは接続失敗:', url);
         }
       }
 
-      logStatus(`全サーバー通信エラー → 標準音声で代用`, true);
+      logStatus(`通信エラー → 標準音声で代用`, true);
       speakWebSpeech(text, rate);
     }
 
