@@ -102,6 +102,13 @@
           <input type="text" id="ntfyTopic" placeholder="例: yubidenwa-kaigo-1234" class="w-full p-2.5 bg-slate-50 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
           <p class="text-xs text-slate-500 mt-1">※無料アプリ「ntfy」で同じトピック名を購読すると、発話時にスマホへ通知が届きます。</p>
         </div>
+
+        <!-- カード初期化ボタン -->
+        <div class="pt-3 border-t">
+          <button onclick="resetCardsToDefault()" class="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-rotate-left"></i> カードを最新の基本26語にリセットする
+          </button>
+        </div>
       </div>
 
       <div class="flex justify-end gap-2 pt-2 border-t">
@@ -110,19 +117,69 @@
     </div>
   </div>
 
+  <!-- カード編集モーダル -->
+  <div id="editCardModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+      <div class="flex justify-between items-center border-b pb-3">
+        <h3 class="text-lg font-bold text-slate-800"><i class="fa-solid fa-pen"></i> カードを書き換え</h3>
+        <button onclick="closeEditCardModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-xl"></i></button>
+      </div>
+      
+      <div class="space-y-4 text-sm">
+        <input type="hidden" id="editCardId">
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">カードに表示する言葉</label>
+          <input type="text" id="editCardLabel" class="w-full p-2.5 bg-slate-50 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">読み上げる文章</label>
+          <input type="text" id="editCardText" class="w-full p-2.5 bg-slate-50 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">カテゴリ</label>
+          <input type="text" id="editCardCat" placeholder="例: あいさつ、返事、カスタム" class="w-full p-2.5 bg-slate-50 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button onclick="closeEditCardModal()" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition">キャンセル</button>
+        <button onclick="saveEditedCard()" class="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl shadow transition">保存する</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const defaultCards = [
-      { id: '1', label: 'はい', text: 'はい、そうです。', cat: '日常', color: 'bg-emerald-500', icon: 'fa-thumbs-up' },
-      { id: '2', label: 'いいえ', text: 'いいえ、ちがいます。', cat: '日常', color: 'bg-rose-500', icon: 'fa-thumbs-down' },
-      { id: '3', label: 'ありがとう', text: 'ありがとうございます。', cat: '日常', color: 'bg-amber-500', icon: 'fa-heart' },
-      { id: '4', label: 'すみません', text: 'すみません。', cat: '日常', color: 'bg-slate-500', icon: 'fa-hand' },
-      { id: '5', label: '痛いです', text: '身体が痛いです。助けてください。', cat: '体調', color: 'bg-red-600', icon: 'fa-briefcase-medical' },
-      { id: '6', label: '喉が渇いた', text: 'お水かお茶が飲みたいです。', cat: '要望', color: 'bg-sky-500', icon: 'fa-glass-water' },
-      { id: '7', label: 'トイレ', text: 'トイレに行きたいです。', cat: '要望', color: 'bg-indigo-500', icon: 'fa-restroom' },
-      { id: '8', label: '暑いです', text: '部屋が暑いです。調整してください。', cat: '体調', color: 'bg-orange-500', icon: 'fa-temperature-high' }
+      { id: '1', label: 'おはようございます。', text: 'おはようございます。', cat: 'あいさつ', color: 'bg-amber-500', icon: 'fa-sun' },
+      { id: '2', label: 'ありがとうございます。', text: 'ありがとうございます。', cat: 'あいさつ', color: 'bg-pink-500', icon: 'fa-heart' },
+      { id: '3', label: '失礼します。', text: '失礼します。', cat: 'あいさつ', color: 'bg-slate-500', icon: 'fa-door-open' },
+      { id: '4', label: 'おねがいします。', text: 'おねがいします。', cat: 'あいさつ', color: 'bg-teal-500', icon: 'fa-handshake' },
+      { id: '5', label: '姿勢。礼。', text: '姿勢。礼。', cat: 'あいさつ', color: 'bg-slate-600', icon: 'fa-user-tie' },
+      { id: '6', label: 'はじめましょう。', text: 'はじめましょう。', cat: 'あいさつ', color: 'bg-emerald-600', icon: 'fa-play' },
+      { id: '7', label: 'いま、いいですか。', text: 'いま、いいですか。', cat: '質問・要望', color: 'bg-sky-500', icon: 'fa-hand' },
+      { id: '8', label: 'おしえてください。', text: 'おしえてください。', cat: '質問・要望', color: 'bg-blue-500', icon: 'fa-circle-question' },
+      { id: '9', label: 'トイレにいきたいです。', text: 'トイレにいきたいです。', cat: '質問・要望', color: 'bg-indigo-500', icon: 'fa-restroom' },
+      { id: '10', label: 'はい。', text: 'はい。', cat: '返事', color: 'bg-emerald-500', icon: 'fa-thumbs-up' },
+      { id: '11', label: 'いいえ。', text: 'いいえ。', cat: '返事', color: 'bg-rose-500', icon: 'fa-thumbs-down' },
+      { id: '12', label: 'そうです。', text: 'そうです。', cat: '返事', color: 'bg-emerald-600', icon: 'fa-check' },
+      { id: '13', label: 'わかりません。', text: 'わかりません。', cat: '返事', color: 'bg-amber-600', icon: 'fa-question' },
+      { id: '14', label: 'わかりました。', text: 'わかりました。', cat: '返事', color: 'bg-teal-600', icon: 'fa-check-double' },
+      { id: '15', label: 'だいじょうぶです。', text: 'だいじょうぶです。', cat: '返事', color: 'bg-green-500', icon: 'fa-circle-check' },
+      { id: '16', label: 'ふあんです。', text: 'ふあんです。', cat: 'きもち・体調', color: 'bg-purple-500', icon: 'fa-cloud-rain' },
+      { id: '17', label: '問題ありません。', text: '問題ありません。', cat: '返事', color: 'bg-cyan-600', icon: 'fa-shield-halved' },
+      { id: '18', label: 'しんどいです。', text: 'しんどいです。', cat: 'きもち・体調', color: 'bg-red-500', icon: 'fa-face-tired' },
+      { id: '19', label: 'つかれました。', text: 'つかれました。', cat: 'きもち・体調', color: 'bg-orange-500', icon: 'fa-battery-quarter' },
+      { id: '20', label: 'たのしいです。', text: 'たのしいです。', cat: 'きもち・体調', color: 'bg-yellow-500', icon: 'fa-face-laugh-beam' },
+      { id: '21', label: 'うれしいです。', text: 'うれしいです。', cat: 'きもち・体調', color: 'bg-pink-400', icon: 'fa-face-smile-beam' },
+      { id: '22', label: 'すきです。', text: 'すきです。', cat: 'きもち・体調', color: 'bg-rose-400', icon: 'fa-star' },
+      { id: '23', label: 'やりたいです。', text: 'やりたいです。', cat: '質問・要望', color: 'bg-lime-600', icon: 'fa-fire' },
+      { id: '24', label: 'オッケー！', text: 'オッケー！', cat: '返事', color: 'bg-emerald-400', icon: 'fa-hands-clapping' },
+      { id: '25', label: 'さようなら。', text: 'さようなら。', cat: 'あいさつ', color: 'bg-indigo-400', icon: 'fa-hand-sparkles' },
+      { id: '26', label: 'ごめんなさい。', text: 'ごめんなさい。', cat: 'あいさつ', color: 'bg-violet-500', icon: 'fa-face-sad-tear' }
     ];
 
-    let cards = JSON.parse(localStorage.getItem('yubidenwa_cards')) || defaultCards;
+    const CARDS_STORAGE_KEY = 'shaberundesu_cards_v2';
+    let cards = JSON.parse(localStorage.getItem(CARDS_STORAGE_KEY)) || defaultCards;
     let settings = JSON.parse(localStorage.getItem('yubidenwa_voicevox_settings')) || {
       speaker: '11',
       rate: 1.0,
@@ -152,7 +209,17 @@
       }
     }
 
-    function saveCards() { localStorage.setItem('yubidenwa_cards', JSON.stringify(cards)); }
+    function saveCards() { localStorage.setItem(CARDS_STORAGE_KEY, JSON.stringify(cards)); }
+
+    function resetCardsToDefault() {
+      if (!confirm('現在のカードをリセットし、基本の26語に戻しますか？')) return;
+      cards = [...defaultCards];
+      saveCards();
+      renderTabs();
+      renderCards();
+      closeSettings();
+      preloadAllCards();
+    }
 
     function applySettingsToUI() {
       document.getElementById('speakerSelect').value = settings.speaker;
@@ -169,7 +236,6 @@
       localStorage.setItem('yubidenwa_voicevox_settings', JSON.stringify(settings));
       closeSettings();
       logStatus("設定を保存しました");
-      // 声の種類を変えたら新しい声で裏の先読みをやり直す
       if (oldSpeaker !== settings.speaker) {
         preloadAllCards();
       }
@@ -194,22 +260,71 @@
       container.innerHTML = filtered.map(c => {
         const isReady = audioCache.has(`${settings.speaker || '11'}:${c.text}`);
         return `
-        <div onclick="handleCardClick('${c.id}')" class="card-btn cursor-pointer ${c.color} text-white rounded-2xl p-4 flex flex-col justify-between shadow-md relative min-h-[110px]">
-          ${isEditMode ? `<button onclick="event.stopPropagation(); deleteCard('${c.id}')" class="absolute top-2 right-2 w-7 h-7 bg-black/40 text-white rounded-full flex items-center justify-center text-xs"><i class="fa-solid fa-xmark"></i></button>` : ''}
+        <div onclick="handleCardClick('${c.id}')" class="card-btn cursor-pointer ${c.color} text-white rounded-2xl p-4 flex flex-col justify-between shadow-md relative min-h-[110px] ${isEditMode ? 'ring-2 ring-amber-400 ring-offset-2' : ''}">
+          ${isEditMode ? `
+            <button onclick="event.stopPropagation(); deleteCard('${c.id}')" class="absolute top-2 right-2 w-7 h-7 bg-black/40 hover:bg-black/60 text-white rounded-full flex items-center justify-center text-xs"><i class="fa-solid fa-xmark"></i></button>
+            <span class="absolute top-2 left-2 text-[10px] bg-black/30 px-1.5 py-0.5 rounded-md"><i class="fa-solid fa-pen"></i> 編集</span>
+          ` : ''}
           ${!isEditMode && isReady ? `<span title="先読み完了（即再生できます）" class="absolute top-2 right-2 text-xs bg-black/25 px-1.5 py-0.5 rounded-md"><i class="fa-solid fa-bolt text-amber-300"></i></span>` : ''}
-          <div class="text-2xl opacity-80"><i class="fa-solid ${c.icon || 'fa-comment'}"></i></div>
+          <div class="text-2xl opacity-80 ${isEditMode ? 'mt-3' : ''}"><i class="fa-solid ${c.icon || 'fa-comment'}"></i></div>
           <div>
             <div class="text-xs font-semibold opacity-90">${c.cat}</div>
-            <div class="text-lg font-bold leading-tight">${c.label}</div>
+            <div class="text-base sm:text-lg font-bold leading-tight">${c.label}</div>
           </div>
         </div>
       `}).join('');
     }
 
     function handleCardClick(id) {
-      if (isEditMode) return;
+      if (isEditMode) {
+        openEditCardModal(id);
+        return;
+      }
       const card = cards.find(c => c.id === id);
       if (card) speakText(card.text);
+    }
+
+    // カード編集モーダルの制御
+    function openEditCardModal(id) {
+      const card = cards.find(c => c.id === id);
+      if (!card) return;
+      document.getElementById('editCardId').value = card.id;
+      document.getElementById('editCardLabel').value = card.label;
+      document.getElementById('editCardText').value = card.text;
+      document.getElementById('editCardCat').value = card.cat;
+      document.getElementById('editCardModal').classList.remove('hidden');
+    }
+
+    function closeEditCardModal() {
+      document.getElementById('editCardModal').classList.add('hidden');
+    }
+
+    function saveEditedCard() {
+      const id = document.getElementById('editCardId').value;
+      const newLabel = document.getElementById('editCardLabel').value.trim();
+      const newText = document.getElementById('editCardText').value.trim();
+      const newCat = document.getElementById('editCardCat').value.trim() || 'カスタム';
+
+      if (!newLabel || !newText) {
+        alert('「表示する言葉」と「読み上げる文章」を入力してください。');
+        return;
+      }
+
+      const card = cards.find(c => c.id === id);
+      if (card) {
+        card.label = newLabel;
+        card.text = newText;
+        card.cat = newCat;
+        saveCards();
+        renderTabs();
+        renderCards();
+        closeEditCardModal();
+        logStatus(`カード「${newLabel}」を更新・先読み中...`);
+        fetchAudioUrl(newText, settings.speaker || '11').then(() => {
+          renderCards();
+          logStatus(`カード「${newLabel}」の更新・先読み完了`);
+        });
+      }
     }
 
     function speakInput() {
@@ -220,10 +335,10 @@
     function saveInputAsCard() {
       const val = document.getElementById('customInput').value.trim();
       if (!val) return;
-      cards.push({ id: Date.now().toString(), label: val.substring(0, 8), text: val, cat: 'カスタム', color: 'bg-emerald-600', icon: 'fa-star' });
+      cards.push({ id: Date.now().toString(), label: val.substring(0, 12), text: val, cat: 'カスタム', color: 'bg-emerald-600', icon: 'fa-star' });
       saveCards(); renderTabs(); renderCards();
       document.getElementById('customInput').value = '';
-      logStatus(`カード「${val.substring(0, 8)}」を保存・先読み中...`);
+      logStatus(`カード「${val.substring(0, 10)}」を保存・先読み中...`);
       fetchAudioUrl(val, settings.speaker || '11').then(() => renderCards());
     }
 
@@ -237,6 +352,11 @@
       document.getElementById('editToggleBtn').classList.toggle('bg-amber-100', isEditMode);
       document.getElementById('editToggleBtn').classList.toggle('text-amber-800', isEditMode);
       document.getElementById('editText').innerText = isEditMode ? '編集を完了' : '編集モード';
+      if (isEditMode) {
+        logStatus("編集モード：カードをタップすると文字を書き換えられます");
+      } else {
+        logStatus("通常モードに戻りました");
+      }
       renderCards();
     }
 
@@ -317,7 +437,7 @@
       for (const card of cards) {
         await fetchAudioUrl(card.text, speaker);
         loadedCount++;
-        renderCards(); // 先読みできたカードに⚡マークを表示
+        renderCards();
         logStatus(`裏で音声を先読み中... (${loadedCount}/${total})`);
       }
       logStatus(`⚡ 全カードの先読み完了（ラグなしで再生できます）`);
@@ -340,12 +460,12 @@
         currentAudio.playbackRate = rate;
         currentAudio.onended = () => logStatus("再生完了");
         await currentAudio.play();
-        logStatus(`⚡ 即時再生中: 「${text.substring(0, 10)}...」`);
+        logStatus(`⚡ 即時再生中: 「${text.substring(0, 12)}」`);
         return;
       }
 
       // まだ先読みが終わっていないカードの場合はその場で取得
-      logStatus(`VOICEVOX取得中: 「${text.substring(0, 10)}...」`);
+      logStatus(`VOICEVOX取得中: 「${text.substring(0, 12)}」`);
       const audioUrl = await fetchAudioUrl(text, speaker);
       if (audioUrl) {
         renderCards();
